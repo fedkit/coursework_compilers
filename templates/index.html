@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Анализ КС-грамматик</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="{{ url_for('static', filename='tree-zoom.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='ambiguity-variants.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='analysis.js') }}" defer></script>
+</head>
+<body>
+<main class="workspace">
+    <h1>Анализ КС-грамматик</h1>
+    <form method="post" action="{{ url_for('index') }}" class="editor">
+        <div class="field">
+            <label for="grammar">Грамматика</label>
+            <textarea id="grammar" name="grammar" rows="8" spellcheck="false" aria-describedby="grammar-guide">{{ study.grammar }}</textarea>
+            <div id="grammar-guide" class="grammar-reference">
+                <ol class="grammar-guide">
+                    <li>Одно правило на строку. Допустимы <code>→</code>, <code>-&gt;</code> и <code>::=</code>.</li>
+                    <li>Слева один нетерминал. У первого правила он стартовый.</li>
+                    <li>По соглашению нетерминалы пишут с заглавной, терминалы со строчной или знаками.</li>
+                    <li>Символы разделяй пробелами, альтернативы знаком <code>|</code>.</li>
+                    <li>Пустая альтернатива обозначается <code>ε</code>, <code>eps</code>, <code>epsilon</code> или пропуском.</li>
+                    <li>Терминалы вроде <code>"!="</code> и <code>"|"</code> пиши в кавычках. <code>$</code> зарезервирован.</li>
+                </ol>
+                <div class="grammar-example">
+                    <span>Пример</span>
+                    <code>S -&gt; a S b | ε</code>
+                </div>
+            </div>
+        </div>
+        <div class="field">
+            <label for="input">Входная цепочка</label>
+            <textarea id="input" name="input" rows="8" spellcheck="false">{{ study.input }}</textarea>
+        </div>
+        <button type="submit" class="primary">Выполнить анализ</button>
+    </form>
+
+    <dialog id="error-dialog" class="error-dialog" aria-labelledby="error-title" {% if error %}data-show{% endif %}>
+        <h2 id="error-title">Ошибка анализа</h2>
+        <p data-error-message>{{ error }}</p>
+        <form method="dialog"><button autofocus>Закрыть</button></form>
+    </dialog>
+    {% if error %}<noscript><p role="alert" class="status error">{{ error }}</p></noscript>{% endif %}
+
+    <div id="analysis-output">{% include "results.html" %}</div>
+</main>
+</body>
+</html>

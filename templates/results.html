@@ -1,0 +1,182 @@
+{% macro stepper(id, label, step, total, details) -%}
+<div class="stepper" data-stepper>
+    <div class="stepper-head">
+        <label for="{{ id }}">{{ label }}</label>
+        <output for="{{ id }}" data-step-counter>{{ step }} / {{ total }}</output>
+    </div>
+    <div class="stepper-controls">
+        <button type="button" data-step-change="-1" aria-label="Предыдущий шаг" {{ 'disabled' if step == 0 }}>←</button>
+        <input id="{{ id }}" type="range" min="0" max="{{ total }}" value="{{ step }}" {{ 'disabled' if not total }}>
+        <button type="button" data-step-change="1" aria-label="Следующий шаг" {{ 'disabled' if step == total }}>→</button>
+    </div>
+    <p class="step-description" data-step-description>{{ details }}</p>
+</div>
+{%- endmacro %}
+
+{% if analysis %}
+        {% set grammar = analysis.grammar %}
+        {% set terminals = grammar.terminals + ['$'] %}
+        {% set parsed = analysis.parse %}
+        <div class="results" id="results" aria-label="Результаты анализа">
+            <details class="result-panel" open>
+                <summary>Дерево вывода</summary>
+                <div class="panel-body">
+                    {% if parsed and parsed.accepted %}
+                        <p class="status success">Цепочка принята</p>
+                    {% elif parsed %}
+                        <p class="status error">Цепочка отклонена</p>
+                    {% else %}
+                        <p class="status error">Не удалось разобрать цепочку</p>
+                    {% endif %}
+                    {% if parsed and parsed.tree_truncated %}<p class="warning">Грамматика допускает циклические выводы.</p>{% endif %}
+                    {% if trees %}
+                        {% set total = frame.total if frame else study.get_steps(0)|length %}
+                        <div class="tree-player" data-tree-player data-tree-url="{{ url_for('tree_step', run_id=study.run_id, index=0) }}">
+                            {% if trees|length > 1 %}
+                                <div class="tree-choice">
+                                    <label for="tree-select">Дерево</label>
+                                    <select id="tree-select">
+                                        {% for tree in trees %}<option value="{{ loop.index0 }}">{{ loop.index }} / {{ trees|length }}</option>{% endfor %}
+                                    </select>
+                                </div>
+                            {% endif %}
+                            <div class="graph" data-tree-zoom>
+                                <div class="canvas" id="tree-canvas" tabindex="0" role="region" aria-label="Дерево вывода">
+                                    <div class="graph-stage">
+                                        {% if frame %}{{ frame.svg|safe }}{% endif %}
+                                    </div>
+                                </div>
+                                <div class="graph-tools" role="group" aria-label="Масштаб дерева" hidden>
+                                    <button type="button" data-zoom="out" aria-label="Уменьшить">−</button>
+                                    <button type="button" data-zoom="reset" title="Вписать дерево в область">100%</button>
+                                    <button type="button" data-zoom="in" aria-label="Увеличить">+</button>
+                                </div>
+                            </div>
+                            {{ stepper('tree-step', 'Шаг вывода', total, total, frame.rule if frame else '') }}
+                        </div>
+                    {% endif %}
+                </div>
+            </details>
+
+            {% set ll = analysis.ll %}
+            <details class="result-panel" data-timeline>
+                <summary>Проверка LL(1)</summary>
+                <div class="panel-body">
+                    <p class="status {{ 'success' if ll.is_ll1 else 'error' }}">{{ 'Грамматика принадлежит LL(1)' if ll.is_ll1 else 'Грамматика не принадлежит LL(1)' }}</p>
+                    <div class="table-block">
+                        <h3>FIRST и FOLLOW</h3>
+                        <div class="table-scroll" tabindex="0" role="region" aria-label="Множества FIRST и FOLLOW">
+                            <table aria-label="FIRST и FOLLOW">
+                                <thead><tr><th scope="col">Нетерминал</th><th scope="col">FIRST</th><th scope="col">FOLLOW</th></tr></thead>
+                                <tbody>
+                                    {% for symbol in grammar.nonterminals %}
+                                        <tr><th scope="row">{{ symbol }}</th><td>{{ ll.first[symbol]|symbols }}</td><td>{{ ll.follow[symbol]|symbols }}</td></tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div class="table-block">
+                        <h3>Таблица выбора правил</h3>
+                        <div class="table-scroll" tabindex="0" role="region" aria-label="Таблица LL(1)">
+                            <table class="parse-table" aria-label="Таблица LL(1)">
+                                <thead><tr><th scope="col">Нетерминал</th>{% for terminal in terminals %}<th scope="col">{{ terminal }}</th>{% endfor %}</tr></thead>
+                                <tbody>
+                                    {% for symbol in grammar.nonterminals %}<tr>
+                                        <th scope="row">{{ symbol }}</th>
+                                        {% for terminal in terminals %}
+                                            {% set rules = ll.table.get((symbol, terminal), []) %}
+                                            <td data-table="ll" data-row="{{ symbol }}" data-column="{{ terminal }}" class="{{ 'conflict' if rules|length > 1 else 'table-rule' if rules else 'table-error' }}">{{ rules|map('rhs_for', grammar.productions)|join(' / ') if rules else 'error' }}</td>
+                                        {% endfor %}
+                                    </tr>{% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    {% for conflict in ll.conflicts if conflict.terminal == 'ε' %}
+                        <p class="hint">У {{ conflict.nonterminal }} несколько ε-альтернатив ({{ conflict.rules|map('rule_for', grammar.productions)|join(' / ') }}).</p>
+                    {% endfor %}
+                    {{ stepper('ll-step', 'Построение таблицы правил', analysis.ll_steps|length, analysis.ll_steps|length, '') }}
+                    <script type="application/json" data-table-steps>{{ analysis.ll_steps|tojson }}</script>
+                </div>
+            </details>
+
+            {% set lr = analysis.lr %}
+            <details class="result-panel" data-timeline>
+                <summary>Проверка LR(1)</summary>
+                <div class="panel-body">
+                    <p class="status {{ 'success' if lr.is_lr1 else 'error' }}">{% if lr.is_lr1 %}Грамматика принадлежит LR(1){% else %}Грамматика не принадлежит LR(1){% endif %}</p>
+                    <section class="table-block">
+                        <h3>Таблица ACTION / GOTO</h3>
+                        {% set nonterminals = [lr.productions[-1].lhs] + grammar.nonterminals %}
+                        <div class="table-scroll" tabindex="0" role="region" aria-label="Таблица ACTION и GOTO">
+                            <table class="parse-table lr-table" aria-label="ACTION и GOTO">
+                                <thead>
+                                    <tr><th rowspan="2" scope="col">№</th><th colspan="{{ terminals|length }}" scope="colgroup">ACTION</th><th class="goto-divider" colspan="{{ nonterminals|length }}" scope="colgroup">GOTO</th></tr>
+                                    <tr>
+                                        {% for symbol in terminals %}<th scope="col">{{ symbol }}</th>{% endfor %}
+                                        {% for symbol in nonterminals %}<th scope="col"{% if loop.first %} class="goto-divider"{% endif %}>{{ symbol }}</th>{% endfor %}
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for row in lr.action %}{% set state = loop.index0 %}<tr data-lr-row="{{ state }}">
+                                        <th scope="row">{{ state }}</th>
+                                        {% for terminal in terminals %}
+                                            {% set actions = row.get(terminal, []) %}
+                                            <td data-table="action" data-row="{{ state }}" data-column="{{ terminal }}" class="{{ 'conflict' if actions|length > 1 else 'table-rule' if actions else 'table-error' }}">{{ actions|map('action_text', lr.productions)|join(' / ') or 'error' }}</td>
+                                        {% endfor %}
+                                        {% for symbol in nonterminals %}
+                                            <td data-table="goto" data-row="{{ state }}" data-column="{{ symbol }}" class="{{ 'table-rule' if symbol in lr.goto[state] else 'table-error' }}{{ ' goto-divider' if loop.first }}">{{ lr.goto[state][symbol] if symbol in lr.goto[state] else 'error' }}</td>
+                                        {% endfor %}
+                                    </tr>{% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </section>
+                    {{ stepper('lr-step', 'Построение состояний и таблицы LR(1)', analysis.lr_steps|length, analysis.lr_steps|length, '') }}
+                    <section class="lr-step-context" data-lr-context hidden aria-label="LR(1)-ситуации текущего шага"></section>
+                    <script type="application/json" data-lr-items>{{ lr|lr_items|tojson }}</script>
+                    <script type="application/json" data-table-steps>{{ analysis.lr_steps|tojson }}</script>
+                </div>
+            </details>
+
+            <details class="result-panel" data-ambiguity-panel>
+                <summary>Неоднозначность</summary>
+                <div class="panel-body">
+                    <form method="post" action="{{ url_for('ambiguity_search', run_id=study.run_id) }}" class="ambiguity-form">
+                        {% for name, label, minimum in ambiguity_fields %}
+                            {% set value = study.ambiguity[name] if ambiguity else none %}
+                            <label>{{ label }}<input name="{{ name }}" type="number" min="{{ minimum }}" step="1" value="{{ value if value is not none else '' }}" placeholder="Без лимита"></label>
+                        {% endfor %}
+                        <button type="submit" class="primary">Искать неоднозначность</button>
+                        <button type="button" data-stop-search hidden>Остановить</button>
+                    </form>
+                    <div class="ambiguity-result" {{ 'hidden' if not ambiguity }}>
+                        <p class="status" data-ambiguity-status role="status"></p>
+                        <label for="ambiguity-variant-jump">Номер варианта</label>
+                        <div class="variant-jump">
+                            <input id="ambiguity-variant-jump" type="number" min="1" step="1">
+                            <button type="button" data-variant-jump>Перейти</button>
+                        </div>
+                        <div class="variant-list" tabindex="0" role="region" aria-label="Все рассмотренные варианты в алфавитном порядке">
+                            <div class="variant-list-content"></div>
+                        </div>
+                        <div class="variant-segments" hidden>
+                            <button type="button" data-segment="previous" aria-label="Предыдущая часть списка">←</button>
+                            <output data-variant-range></output>
+                            <button type="button" data-segment="next" aria-label="Следующая часть списка">→</button>
+                        </div>
+                    </div>
+                    <dialog class="variant-dialog" aria-labelledby="variant-title">
+                        <h2 id="variant-title">Вариант</h2>
+                        <p class="status" data-variant-result></p>
+                        <code data-variant-form></code>
+                        <p data-variant-reason></p>
+                        <details class="variant-rules"><summary>Применённые правила</summary><ol></ol></details>
+                        <form method="dialog"><button autofocus>Закрыть</button></form>
+                    </dialog>
+                    <script type="application/json" data-ambiguity-result>{{ ambiguity|tojson }}</script>
+                </div>
+            </details>
+        </div>
+    {% endif %}
